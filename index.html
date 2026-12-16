@@ -83,6 +83,10 @@ dialog{border:0;border-radius:18px;padding:0;max-width:min(760px,94vw);width:100
 #big img{max-width:100%;max-height:100%;border-radius:8px}
 footer{border-top:1px solid var(--line);padding:20px 0 40px}
 @media(max-width:600px){.bar{position:static}.bar .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#q{grid-column:1/-1}.bar select{width:100%}.count{margin:0;align-self:center;text-align:end}}
+.sync{display:inline-block;margin-top:10px;font-size:13px;padding:5px 12px;border-radius:999px;border:0;cursor:pointer;background:rgba(255,255,255,.16);color:#fff}
+.sync.ok{background:rgba(255,255,255,.22)}.sync.err{background:#fde68a;color:#7a4b00}.sync.run{opacity:.85}
+.syb{padding:20px;display:grid;gap:10px;max-width:520px}.syb h3{margin:0}.syb input{width:100%;padding:10px;font-size:15px;border:1px solid #c9d4e5;border-radius:8px;box-sizing:border-box}
+.syb .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.syb .pri-btn{background:var(--g);border-color:var(--g);color:#fff;font-weight:600}.syb .note{margin:0}
 </style>
 </head>
 <body>
@@ -100,7 +104,9 @@ footer{border-top:1px solid var(--line);padding:20px 0 40px}
    <button id="copy" type="button">複製到 Excel</button>
    <button id="add" type="button">手動新增</button>
    <label class="btn" style="display:inline-flex;align-items:center">匯入 Excel<input id="imp" type="file" accept=".xlsx,.xls,.csv" hidden></label>
+   <button id="syncBtn" type="button">雲端同步</button>
   </div>
+  <button id="sync" type="button" class="sync off">只存在這台裝置</button>
   <div id="queue" aria-live="polite"></div>
   <p id="aiOff" class="note" hidden></p>
  </div>
@@ -118,7 +124,12 @@ footer{border-top:1px solid var(--line);padding:20px 0 40px}
 <main class="wrap">
  <div id="rows" aria-live="polite"></div>
 </main>
-<footer class="wrap"><p class="note" id="saveNote">改動會自動存檔；按「詳細」可填完整業務欄位（供應商、價格、補貨週期、決策者等）。需尿素車輛數以平均車齡推估五期以後（約 2012 年起）的車。橘框代表統編或公司名稱和另一筆重複。</p></footer>
+<footer class="wrap"><p class="note" id="saveNote">按「詳細」可填完整業務欄位（供應商、價格、補貨週期、決策者等）。需尿素車輛數以平均車齡推估五期以後（約 2012 年起）的車。橘框代表統編或公司名稱和另一筆重複。</p></footer>
+<dialog id="syDlg" class="sy"><div class="syb"><h3>雲端同步（Google 試算表）</h3>
+<p class="note">貼上 Google Apps Script 部署後的網址，這台裝置就會和同事共用同一份名單：新增、修改、刪除都會同步。</p>
+<input id="syUrl" type="url" placeholder="https://script.google.com/macros/s/……/exec" aria-label="同步網址">
+<p id="syMsg" class="note" aria-live="polite"></p>
+<div class="row"><button type="button" id="syOff" hidden>中斷同步</button><button type="button" id="syShare" hidden>複製分享連結給同事</button><button type="button" id="syNo">關閉</button><button type="button" class="pri-btn" id="syOk">連線</button></div></div></dialog>
 <dialog id="dlg"><form method="dialog" id="dform"></form></dialog>
 <dialog id="imDlg"><div class="imw"><h3>匯入預覽</h3><p class="note" id="imSum"></p><div id="imList"></div><div class="row"><button type="button" id="imAll">全選／全不選</button><button type="button" id="imNo">取消</button><button type="button" class="pri-btn" id="imOk">套用</button></div></div></dialog>
 <div id="toast" role="status"><span id="tmsg"></span><button id="tundo" type="button" hidden>復原</button></div>
@@ -195,8 +206,113 @@ function toast(m,undo){$('#tmsg').textContent=m;$('#tundo').hidden=!undo;$('#toa
 const LS='urea-customers-v2';
 function lsLoad(){try{return JSON.parse(localStorage.getItem(LS)||'[]')}catch(e){return[]}}
 function lsSave(){try{localStorage.setItem(LS,JSON.stringify(rows))}catch(e){}}
-async function put(r){if(col){try{await col.doc(r.id).set(r)}catch(e){toast('存檔失敗：'+(e.message||e.code))}}else lsSave()}
-async function remove(id){if(col){try{await col.doc(id).delete()}catch(e){toast('刪除失敗')}}else lsSave()}
+async function put(r){if(SYNC)mark(r.id,'put');lsSave()}
+async function remove(id){if(SYNC)mark(id,'del');lsSave()}
+
+/* ---------- 雲端同步（Google 試算表） ---------- */
+const SK='urea-sync-url',PK=LS+'-pending';
+const okUrl=u=>/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u);
+let SYNC='';
+{const m=location.hash.match(/[#&]sync=([^&]+)/);
+ if(m){try{const u=decodeURIComponent(m[1]).trim();if(okUrl(u))localStorage.setItem(SK,u)}catch(e){}history.replaceState(null,'',location.pathname+location.search)}
+ SYNC=localStorage.getItem(SK)||''}
+let pend={};try{pend=JSON.parse(localStorage.getItem(PK)||'{}')}catch(e){}
+let seq=Date.now(),syncing=false,again=false,lastOk=null,syncErr='',held=null,pushT=null;
+const savePend=()=>{try{localStorage.setItem(PK,JSON.stringify(pend))}catch(e){}};
+function mark(id,op){pend[id]=op+':'+(++seq);savePend();setSync();clearTimeout(pushT);pushT=setTimeout(sync,500)}
+const LAB=Object.fromEntries(F.map(f=>[f[0],f[1]])),KEYOF=Object.fromEntries(F.map(f=>[f[1],f[0]]));
+const DATEK=['firstVisit','lastContact','nextFollow','date'];
+function toSheet(r){
+ const o={id:r.id};for(const[k]of F)if(!AUTO.includes(k))o[LAB[k]]=r[k]==null?'':String(r[k]);
+ const a=geo({...r,scrManual:false,useManual:false}),sc=num(r.scrVeh);
+ o['系統估算（勿改）']=(a.scrVeh||'')+'/'+(sc?String(sc*100):'');
+ o['最後修改']=new Date().toLocaleString('zh-TW',{hour12:false});return o}
+function fromSheet(o){
+ const r={id:String(o.id)};
+ for(const h in o){const k=KEYOF[h];if(k&&!AUTO.includes(k))r[k]=String(o[h]).trim()}
+ for(const k of DATEK)if(r[k]){const m=r[k].match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})/);if(m)r[k]=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0')}
+ const sv=r.scrVeh||'',eu=r.estUse||'',au=String(o['系統估算（勿改）']||'').split('/');
+ if(au.length<2){const a=geo({...r});au[0]=a.scrVeh;au[1]=String((num(sv)||0)*100)}
+ r.scrManual=!!sv&&sv!==au[0];r.useManual=!!eu&&eu!==au[1];
+ return geo(r);
+}
+async function api(body){
+ const res=await fetch(SYNC,body?{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)}:{cache:'no-store'});
+ const j=await res.json();if(!j.ok)throw new Error(j.error||'同步失敗');return j;
+}
+const busyUI=()=>$('#dlg').open||$('#imDlg').open||!!document.activeElement?.closest?.('#rows input,#rows select,#rows textarea');
+function applyRemote(list){
+ if(busyUI()){held=list;return}
+ held=null;
+ const m=new Map(list.map(o=>[String(o.id),fromSheet(o)]));
+ for(const id in pend){if(pend[id].startsWith('del'))m.delete(id);else{const r=rows.find(x=>x.id===id);if(r)m.set(id,r)}}
+ const order=new Map(rows.map((r,i)=>[r.id,i]));
+ rows=[...m.values()].sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));
+ lsSave();render();
+}
+async function sync(){
+ if(!SYNC)return;if(syncing){again=true;return}
+ syncing=true;again=false;setSync();
+ try{
+  let list=null;
+  for(const id of Object.keys(pend)){
+   const tag=pend[id];let j;
+   if(tag.startsWith('del'))j=await api({action:'del',id});
+   else{const r=rows.find(x=>x.id===id);if(r)j=await api({action:'put',row:toSheet(r)})}
+   if(j)list=j.rows;
+   if(pend[id]===tag){delete pend[id];savePend()}
+  }
+  if(!list)list=(await api()).rows;
+  const seeded=SK+'-seeded:'+SYNC;
+  if(!list.length&&rows.length&&!localStorage.getItem(seeded)){list=(await api({action:'bulk',rows:rows.map(toSheet)})).rows}
+  localStorage.setItem(seeded,'1');
+  applyRemote(list);lastOk=new Date();syncErr='';
+ }catch(e){syncErr=String(e.message||e)}
+ finally{syncing=false;setSync();if(again)sync()}
+}
+function setSync(){
+ const el=$('#sync');if(!el)return;
+ const n=Object.keys(pend).length;
+ let t,c;
+ if(!SYNC){t='只存在這台裝置';c='off'}
+ else if(syncing){t='同步中…';c='run'}
+ else if(syncErr){t=`⚠ 沒連上雲端${n?`（${n} 筆待上傳）`:''}，會自動重試`;c='err'}
+ else if(n){t=`${n} 筆待上傳…`;c='run'}
+ else if(lastOk){t='☁ 已同步 '+lastOk.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false});c='ok'}
+ else{t='連線中…';c='run'}
+ el.textContent=t;el.className='sync '+c;el.title=syncErr||'';
+}
+function resume(){if(held&&!busyUI())applyRemote(held)}
+document.addEventListener('focusout',()=>setTimeout(resume,50));
+$('#dlg').addEventListener('close',()=>setTimeout(resume,50));
+$('#imDlg').addEventListener('close',()=>setTimeout(resume,50));
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sync()});
+setInterval(()=>{if(document.visibilityState==='visible')sync()},30000);
+addEventListener('online',sync);
+function openSync(){
+ $('#syUrl').value=SYNC;$('#syMsg').textContent='';
+ $('#syShare').hidden=!SYNC;$('#syOff').hidden=!SYNC;$('#syDlg').showModal();
+}
+$('#syncBtn').onclick=openSync;$('#sync').onclick=openSync;
+$('#syNo').onclick=()=>$('#syDlg').close();
+$('#syOk').onclick=async()=>{
+ const u=$('#syUrl').value.trim();
+ if(!okUrl(u)){$('#syMsg').textContent='網址格式不對，要長得像 https://script.google.com/macros/s/……/exec';return}
+ $('#syMsg').textContent='連線測試中…';
+ const prev=SYNC;SYNC=u;
+ try{await api();localStorage.setItem(SK,u);$('#syDlg').close();toast('已連上雲端，名單會自動同步');footNote();sync()}
+ catch(e){SYNC=prev;$('#syMsg').textContent='連不上：'+(e.message||e)+'。請確認部署時「誰可以存取」選「所有人」。'}
+};
+$('#syOff').onclick=()=>{localStorage.removeItem(SK);SYNC='';pend={};savePend();$('#syDlg').close();setSync();footNote();toast('已中斷同步，之後只存在這台裝置')};
+$('#syShare').onclick=async()=>{
+ const link=location.origin+location.pathname+'#sync='+encodeURIComponent(SYNC);
+ try{await navigator.clipboard.writeText(link);$('#syMsg').textContent='已複製分享連結，用 LINE 傳給同事，對方點開就會自動連上同一份名單。'}
+ catch(e){$('#syUrl').value=link;$('#syUrl').select();$('#syMsg').textContent='請長按上面的網址複製後傳給同事。'}
+};
+function footNote(){
+ const base='按「詳細」可填完整業務欄位（供應商、價格、補貨週期、決策者等）。需尿素車輛數以平均車齡推估五期以後（約 2012 年起）的車。橘框代表統編或公司名稱和另一筆重複。';
+ $('#saveNote').textContent=(SYNC?'已開啟雲端同步：改動會自動存到共用的 Google 試算表，所有人看到同一份名單。':'目前資料只存在這台手機或電腦的瀏覽器裡（換裝置不會同步），記得定期按「下載 Excel」備份；按「雲端同步」可以和同事共用同一份名單。')+base;
+}
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
 /* ---------- 顯示 ---------- */
@@ -449,8 +565,7 @@ render();
 {
  local=true;rows=lsLoad();
  if(+localStorage.getItem(LS+'-seed')!==SEED_VER){seedMerge();localStorage.setItem(LS+'-seed',SEED_VER);lsSave()}
- render();
- $('#saveNote').textContent='資料存在這台手機或電腦的瀏覽器裡（換裝置不會同步），記得定期按「下載 Excel」備份。'+$('#saveNote').textContent;
+ render();footNote();setSync();sync();
 }
 }
 </script>
