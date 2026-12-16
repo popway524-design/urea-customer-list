@@ -76,6 +76,7 @@ a.nav{border:1.5px solid var(--g);color:light-dark(#0d47a1,#8fbaf5)}
 .empty{grid-column:1/-1;text-align:center;padding:48px 16px;color:var(--mut)}
 dialog{border:0;border-radius:18px;padding:0;max-width:min(760px,94vw);width:100%;background:var(--bg);color:var(--ink)}dialog::backdrop{background:#000a}
 #dlg form{padding:22px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 14px}#dlg h3{grid-column:1/-1;margin:0;font:700 24px/1.2 "Space Grotesk","Noto Sans TC",sans-serif}#dlg label{display:grid;gap:2px;font-size:13px;color:var(--mut)}#dlg input,#dlg select,#dlg textarea{font:inherit;font-size:16px;min-height:42px;border:1px solid var(--line);border-radius:10px;padding:4px 10px;background:var(--card);color:var(--ink)}#dlg input:disabled{background:var(--mist)}#dlg .wide{grid-column:1/-1}#dlg .row{grid-column:1/-1;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}#dlg .pri-btn{background:var(--g);border-color:var(--g);color:#fff;font-weight:600}
+.imw{padding:22px;display:grid;gap:10px}.imw h3{margin:0;font:700 24px/1.2 "Space Grotesk","Noto Sans TC",sans-serif}.imw h4{margin:8px 0 0}#imList{max-height:55vh;overflow:auto;display:grid;gap:6px}.imr{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.imr input{width:22px;height:22px;flex:none;margin-top:2px}.imr small{color:var(--mut)}.imr small b{color:var(--ink)}.imw .row{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}.imw .pri-btn{background:var(--g);border-color:var(--g);color:#fff;font-weight:600}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-size:15px;display:none;max-width:90vw;z-index:9;align-items:center;gap:12px}
 #toast button{min-height:36px;border-color:var(--bg);background:transparent;color:var(--bg)}
 #big{position:fixed;inset:0;background:#000c;display:none;place-items:center;z-index:8;padding:16px}
@@ -119,6 +120,7 @@ footer{border-top:1px solid var(--line);padding:20px 0 40px}
 </main>
 <footer class="wrap"><p class="note" id="saveNote">改動會自動存檔；按「詳細」可填完整業務欄位（供應商、價格、補貨週期、決策者等）。需尿素車輛數以平均車齡推估五期以後（約 2012 年起）的車。橘框代表統編或公司名稱和另一筆重複。</p></footer>
 <dialog id="dlg"><form method="dialog" id="dform"></form></dialog>
+<dialog id="imDlg"><div class="imw"><h3>匯入預覽</h3><p class="note" id="imSum"></p><div id="imList"></div><div class="row"><button type="button" id="imAll">全選／全不選</button><button type="button" id="imNo">取消</button><button type="button" class="pri-btn" id="imOk">套用</button></div></div></dialog>
 <div id="toast" role="status"><span id="tmsg"></span><button id="tundo" type="button" hidden>復原</button></div>
 <div id="big"><img alt="原始照片"></div>
 
@@ -268,6 +270,8 @@ tb.addEventListener('click',e=>{
  lastDel=rows[i];rows.splice(i,1);remove(id);render();
  toast(`已刪除「${lastDel.company||'客戶'}」`,true);
 });
+$('#imNo').onclick=()=>$('#imDlg').close();
+$('#imAll').onclick=()=>{const cs=[...$('#imList').querySelectorAll('input[type=checkbox]')];const on=!cs.every(c=>c.checked);cs.forEach(c=>c.checked=on)};
 $('#tundo').onclick=()=>{if(!lastDel)return;rows.push(lastDel);put(lastDel);lastDel=null;render();toast('已復原')};
 $('#big').onclick=()=>$('#big').style.display='none';
 function openDlg(r){
@@ -326,15 +330,31 @@ $('#imp').addEventListener('change',async e=>{
  if(!window.XLSX)return toast('Excel 元件還在載入，請稍等');
  try{
   const wb=XLSX.read(await f.arrayBuffer());const ws=wb.Sheets[wb.SheetNames.find(n=>/客戶/.test(n)&&!/統計/.test(n))||wb.SheetNames[0]];
-  const data=XLSX.utils.sheet_to_json(ws,{defval:''});let add=0,merge=0;
+  const data=XLSX.utils.sheet_to_json(ws,{defval:''});
+  const adds=[],ups=[];
   for(const row of data){
-   const r={};for(const h in row){const k=h in ALIAS?ALIAS[h]:(F.find(f=>f[1]===h)||[])[0];if(k&&!AUTO.includes(k)&&row[h]!=='')r[k]=String(row[h]).trim()}
+   const r={};for(const h in row){const k=h in ALIAS?ALIAS[h]:(F.find(f=>f[1]===h)||[])[0];if(k&&!AUTO.includes(k)&&k!=='date'&&String(row[h]).trim()!=='')r[k]=String(row[h]).trim()}
    if(!r.company)continue;
    const hit=rows.find(x=>(r.taxId&&x.taxId&&digits(x.taxId)===digits(r.taxId))||(x.company===r.company&&(!r.taxId||!x.taxId)));
-   if(hit){let ch=false;for(const k in r)if(!hit[k]&&r[k]){hit[k]=r[k];ch=true}if(ch){geo(hit);put(hit);merge++}continue}
-   const n=geo({id:newId(),status:'未接觸',date:today(),...r});rows.push(n);put(n);add++;
+   if(!hit){adds.push(r);continue}
+   const ch=Object.keys(r).filter(k=>String(hit[k]??'').trim()!==r[k]);
+   if(ch.length)ups.push({hit,r,ch});
   }
-  render();toast(`匯入完成：新增 ${add} 家，補齊 ${merge} 家，重複的已略過`);
+  if(!adds.length&&!ups.length)return toast('檔案裡的資料和你的一樣，沒有要更新的');
+  const lab=k=>(F.find(f=>f[0]===k)||[,k])[1];
+  $('#imList').innerHTML=
+   (ups.length?`<h4>有修改的客戶（${ups.length} 家）</h4>`+ups.map((u,i)=>`<label class="imr"><input type="checkbox" data-u="${i}" checked><span><b>${esc(u.hit.company)}</b>${u.ch.map(k=>`<br><small>${esc(lab(k))}：${esc(u.hit[k]||'（空白）')} → <b>${esc(u.r[k])}</b></small>`).join('')}</span></label>`).join(''):'')+
+   (adds.length?`<h4>新客戶（${adds.length} 家）</h4>`+adds.map((r,i)=>`<label class="imr"><input type="checkbox" data-a="${i}" checked><span><b>${esc(r.company)}</b><br><small>${esc(r.address||'')}</small></span></label>`).join(''):'');
+  $('#imSum').textContent=`來自「${f.name}」：${ups.length} 家有修改、${adds.length} 家新客戶。勾選要套用的，再按「套用」。`;
+  $('#imOk').onclick=()=>{
+   let nu=0,na=0;
+   for(const c of $('#imList').querySelectorAll('input:checked')){
+    if(c.dataset.u!=null){const u=ups[+c.dataset.u];for(const k of u.ch){u.hit[k]=u.r[k];if(k==='scrVeh')u.hit.scrManual=true;if(k==='estUse')u.hit.useManual=true}geo(u.hit);put(u.hit);nu++}
+    else{const n=geo({id:newId(),status:'未接觸',date:today(),...adds[+c.dataset.a]});rows.push(n);put(n);na++}
+   }
+   $('#imDlg').close();render();toast(`已套用：更新 ${nu} 家、新增 ${na} 家`);
+  };
+  $('#imDlg').showModal();
  }catch(err){toast('讀不到這個檔案：'+(err.message||err))}
 });
 
