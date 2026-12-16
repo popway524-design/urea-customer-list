@@ -212,10 +212,11 @@ async function remove(id){if(SYNC)mark(id,'del');lsSave()}
 /* ---------- 雲端同步（Google 試算表） ---------- */
 const SK='urea-sync-url',PK=LS+'-pending';
 const okUrl=u=>/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u);
+const DEF_SYNC='https://script.google.com/macros/s/AKfycbyGZSZM9XjLZiHcBjOG5OFW_OW84Uz4p42y4jVJkAVckH36E-2yBH9pf23wcqDtnlh52Q/exec';
 let SYNC='';
 {const m=location.hash.match(/[#&]sync=([^&]+)/);
  if(m){try{const u=decodeURIComponent(m[1]).trim();if(okUrl(u))localStorage.setItem(SK,u)}catch(e){}history.replaceState(null,'',location.pathname+location.search)}
- SYNC=localStorage.getItem(SK)||''}
+ {const st=localStorage.getItem(SK);SYNC=st===null?DEF_SYNC:st}}
 let pend={};try{pend=JSON.parse(localStorage.getItem(PK)||'{}')}catch(e){}
 let seq=Date.now(),syncing=false,again=false,lastOk=null,syncErr='',held=null,pushT=null;
 const savePend=()=>{try{localStorage.setItem(PK,JSON.stringify(pend))}catch(e){}};
@@ -303,7 +304,7 @@ $('#syOk').onclick=async()=>{
  try{await api();localStorage.setItem(SK,u);$('#syDlg').close();toast('已連上雲端，名單會自動同步');footNote();sync()}
  catch(e){SYNC=prev;$('#syMsg').textContent='連不上：'+(e.message||e)+'。請確認部署時「誰可以存取」選「所有人」。'}
 };
-$('#syOff').onclick=()=>{localStorage.removeItem(SK);SYNC='';pend={};savePend();$('#syDlg').close();setSync();footNote();toast('已中斷同步，之後只存在這台裝置')};
+$('#syOff').onclick=()=>{localStorage.setItem(SK,'');SYNC='';pend={};savePend();$('#syDlg').close();setSync();footNote();toast('已中斷同步，之後只存在這台裝置')};
 $('#syShare').onclick=async()=>{
  const link=location.origin+location.pathname+'#sync='+encodeURIComponent(SYNC);
  try{await navigator.clipboard.writeText(link);$('#syMsg').textContent='已複製分享連結，用 LINE 傳給同事，對方點開就會自動連上同一份名單。'}
