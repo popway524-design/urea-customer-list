@@ -1,0 +1,117 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>雲端同步程式碼</title>
+<style>body{font:16px/1.6 system-ui,"Noto Sans TC",sans-serif;margin:0;background:#f4f7fc;color:#14213d}.w{max-width:900px;margin:auto;padding:20px}h1{color:#1665d8;font-size:24px}button{font:inherit;font-size:18px;padding:12px 22px;border:0;border-radius:10px;background:#1665d8;color:#fff;cursor:pointer}#m{margin-left:10px;color:#0a7a3d;font-weight:600}pre{background:#fff;border:1px solid #c9d4e5;border-radius:10px;padding:14px;overflow:auto;font-size:13px;max-height:60vh}</style></head>
+<body><div class="w"><h1>雲端同步程式碼</h1><p>按下面的按鈕複製全部程式碼，再到 Google 試算表的「擴充功能 → Apps Script」，把原本內容全部刪掉後貼上，按儲存。</p>
+<p><button id="b" type="button">複製全部程式碼</button><span id="m" aria-live="polite"></span></p>
+<pre id="c">/**
+ * 中彰投客戶資料庫：Google 試算表同步後端
+ * 貼到 Google 試算表的「擴充功能 → Apps Script」，再部署成「網頁應用程式」。
+ * 第一列是欄位名稱，每一列是一家客戶，用「id」欄對應。可以直接在試算表裡改資料，網站會同步。
+ */
+const SHEET_NAME = &#x27;客戶名單&#x27;;
+
+function sheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_NAME);
+    sh.getRange(1, 1).setValue(&#x27;id&#x27;);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function headers_(sh) {
+  const n = Math.max(1, sh.getLastColumn());
+  return sh.getRange(1, 1, 1, n).getDisplayValues()[0].map(String);
+}
+
+function ensureHeaders_(sh, keys) {
+  const hd = headers_(sh);
+  const add = keys.filter(k =&gt; k &amp;&amp; hd.indexOf(k) &lt; 0);
+  if (add.length) {
+    const start = hd.length + (hd.length === 1 &amp;&amp; hd[0] === &#x27;&#x27; ? 0 : 1);
+    sh.getRange(1, start, 1, add.length).setValues([add]);
+    return headers_(sh);
+  }
+  return hd;
+}
+
+function readAll_(sh) {
+  const hd = headers_(sh);
+  const last = sh.getLastRow();
+  if (last &lt; 2) return [];
+  const vals = sh.getRange(2, 1, last - 1, hd.length).getDisplayValues();
+  const idc = hd.indexOf(&#x27;id&#x27;);
+  const out = [];
+  vals.forEach(v =&gt; {
+    if (idc &lt; 0 || !v[idc]) return;
+    const o = {};
+    hd.forEach((h, i) =&gt; { if (h &amp;&amp; v[i] !== &#x27;&#x27;) o[h] = v[i]; });
+    out.push(o);
+  });
+  return out;
+}
+
+function rowIndex_(sh, hd, id) {
+  const idc = hd.indexOf(&#x27;id&#x27;);
+  const last = sh.getLastRow();
+  if (last &lt; 2) return -1;
+  const ids = sh.getRange(2, idc + 1, last - 1, 1).getDisplayValues();
+  for (let i = 0; i &lt; ids.length; i++) if (ids[i][0] === id) return i + 2;
+  return -1;
+}
+
+function upsert_(sh, obj) {
+  if (!obj || !obj.id) return;
+  const hd = ensureHeaders_(sh, Object.keys(obj));
+  const line = hd.map(h =&gt; (obj[h] == null ? &#x27;&#x27; : String(obj[h])));
+  let r = rowIndex_(sh, hd, String(obj.id));
+  if (r &lt; 0) r = sh.getLastRow() + 1;
+  const rg = sh.getRange(r, 1, 1, hd.length);
+  rg.setNumberFormat(&#x27;@&#x27;);           // 全部當文字存，日期與電話不會被改格式
+  rg.setValues([line]);
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  return json_({ ok: true, rows: readAll_(sheet_()) });
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const body = JSON.parse(e.postData.contents || &#x27;{}&#x27;);
+    const sh = sheet_();
+    if (body.action === &#x27;put&#x27;) upsert_(sh, body.row);
+    else if (body.action === &#x27;bulk&#x27;) {
+      const list = body.rows || [];
+      const keys = {};
+      list.forEach(o =&gt; Object.keys(o).forEach(k =&gt; keys[k] = 1));
+      const hd = ensureHeaders_(sh, Object.keys(keys));
+      const existing = {};
+      readAll_(sh).forEach(o =&gt; existing[o.id] = 1);
+      const fresh = list.filter(o =&gt; o.id &amp;&amp; !existing[o.id]).map(o =&gt; hd.map(h =&gt; (o[h] == null ? &#x27;&#x27; : String(o[h]))));
+      if (fresh.length) {
+        const rg = sh.getRange(sh.getLastRow() + 1, 1, fresh.length, hd.length);
+        rg.setNumberFormat(&#x27;@&#x27;);
+        rg.setValues(fresh);
+      }
+      list.filter(o =&gt; existing[o.id]).forEach(o =&gt; upsert_(sh, o));
+    } else if (body.action === &#x27;del&#x27;) {
+      const hd = headers_(sh);
+      const r = rowIndex_(sh, hd, String(body.id));
+      if (r &gt; 0) sh.deleteRow(r);
+    }
+    return json_({ ok: true, rows: readAll_(sh) });
+  } catch (err) {
+    return json_({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+</pre></div>
+<script>document.getElementById('b').onclick=async()=>{const t=document.getElementById('c').textContent;try{await navigator.clipboard.writeText(t);document.getElementById('m').textContent='已複製 ✓'}catch(e){const r=document.createRange();r.selectNodeContents(document.getElementById('c'));const s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand('copy');document.getElementById('m').textContent='已選取，請按 Ctrl+C 複製'}}</script></body></html>
