@@ -66,6 +66,7 @@ a.nav{border:1.5px solid var(--g);color:light-dark(#0d47a1,#8fbaf5)}
 .track{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
 .track label{display:grid;gap:2px;font-size:12px;color:var(--mut)}
 .track select,.track input{width:100%;padding:0 10px}
+.dw{display:flex;gap:6px;align-items:center}.dw input{flex:1}.clr{flex:none;min-height:44px;padding:0 10px;font-size:14px;color:var(--mut)}
 .cnote{margin:0;font-size:13px;color:var(--mut);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .chip{display:inline-block;background:var(--hot);color:#fff;border-radius:99px;padding:1px 10px;font-size:12px}
 .foot{display:flex;gap:8px;margin-top:auto;padding-top:4px}
@@ -227,7 +228,7 @@ function rowHtml(r,dups){
  ${r.address?`<p class="addr">${esc(r.address)}</p>`:''}
  <div class="acts">${ps.slice(0,2).map(p=>`<a class="call" href="tel:${esc(digits(p))}">${ICALL}${esc(p)}</a>`).join('')}${r.address||r.company?`<a class="nav" href="${esc(navUrl(r))}" target="_blank" rel="noopener">${INAV}導航</a>`:''}</div>
  ${meta?`<div class="meta">${meta}</div>`:''}
- <div class="track"><label>開發狀態<select data-k="status">${STATUS.map(x=>`<option${x===(r.status||'未接觸')?' selected':''}>${x}</option>`).join('')}</select></label><label>下次跟進<input type="date" data-k="nextFollow" value="${esc(r.nextFollow||'')}"></label></div>
+ <div class="track"><label>開發狀態<select data-k="status">${STATUS.map(x=>`<option${x===(r.status||'未接觸')?' selected':''}>${x}</option>`).join('')}</select></label><label>下次跟進<span class="dw"><input type="date" data-k="nextFollow" value="${esc(r.nextFollow||'')}">${r.nextFollow?'<button type="button" class="clr" data-clear="nextFollow" aria-label="清除下次跟進日">清除</button>':''}</span></label></div>
  ${dups[r.id]?`<span class="chip">可能和「${esc(dups[r.id])}」重複</span>`:''}
  ${r.note?`<p class="cnote">${esc(r.note)}</p>`:''}
  ${img}
@@ -256,6 +257,7 @@ tb.addEventListener('change',e=>{
 tb.addEventListener('click',e=>{
  if(e.target.matches('img.th')){$('#big img').src=e.target.src;$('#big').style.display='grid';return}
  const card=e.target.closest('.card');if(!card)return;const id=card.dataset.id;
+ const cl=e.target.closest('[data-clear]');if(cl){const r=rows.find(x=>x.id===id);if(r){r[cl.dataset.clear]='';put(r);render();toast('已清除下次跟進日')}return}
  if(e.target.closest('.more'))return openDlg(rows.find(x=>x.id===id));
  if(!e.target.closest('.del'))return;
  const i=rows.findIndex(x=>x.id===id);if(i<0)return;
@@ -272,12 +274,13 @@ function openDlg(r){
   if(k==='status')return `<label>${l}<select name="${k}">${STATUS.map(s=>`<option${s===(r.status||'未接觸')?' selected':''}>${s}</option>`).join('')}</select></label>`;
   if(PICK[k])return `<label>${l}<select name="${k}">${PICK[k].map(s=>`<option${s===(r[k]||'')?' selected':''}>${s}</option>`).join('')}</select></label>`;
   if(k==='industry')return `<label>${l}<input name="${k}" value="${val}" list="indl"></label>`;
-  if(['firstVisit','lastContact','nextFollow'].includes(k))return `<label>${l}<input type="date" name="${k}" value="${val}"></label>`;
+  if(['firstVisit','lastContact','nextFollow'].includes(k))return `<label>${l}<span class="dw"><input type="date" name="${k}" value="${val}"><button type="button" class="clr" data-for="${k}">清除</button></span></label>`;
   if(k==='note'||k==='address')return `<label class="wide">${l}<textarea name="${k}" rows="2">${val}</textarea></label>`;
   return `<label>${l}<input name="${k}" value="${val}"></label>`;
  };
  $('#dform').innerHTML=`<h3>${esc(r.company||'新客戶')}</h3>${F.map(fld).join('')}<datalist id="indl">${IND.map(s=>`<option value="${s}">`).join('')}</datalist><div class="row"><button type="button" id="dCancel">取消</button><button class="pri-btn" value="ok">儲存</button></div>`;
  $('#dCancel').onclick=()=>$('#dlg').close();
+ $('#dform').onclick=e=>{const b=e.target.closest('.clr[data-for]');if(b){const i=$('#dform').elements[b.dataset.for];if(i)i.value=''}};
  $('#dform').onsubmit=()=>{const fd=new FormData($('#dform'));for(const[k,v0]of fd){const v=String(v0).trim();if(k==='scrVeh'&&v!==String(r.scrVeh??''))r.scrManual=!!v;if(k==='estUse'&&v!==String(r.estUse??''))r.useManual=!!v;r[k]=v}geo(r);put(r);render()};
  $('#dlg').showModal();
 }
