@@ -178,7 +178,7 @@ function geo(r){
  if(!dist&&r.district&&GEO[cty]&&GEO[cty][r.district])dist=r.district;
  const pt=cty&&GEO[cty]?(GEO[cty][dist]||GEO[cty]._):null;
  let km=null;if(pt){const R=6371,t=Math.PI/180,dLa=(pt[0]-ORIGIN[0])*t,dLo=(pt[1]-ORIGIN[1])*t;const h=Math.sin(dLa/2)**2+Math.cos(ORIGIN[0]*t)*Math.cos(pt[0]*t)*Math.sin(dLo/2)**2;km=Math.round(2*R*Math.asin(Math.sqrt(h))*10)/10}
- let region='';if(REG[cty]){const g=REG[cty].find(x=>x[1].includes(dist));region=g?g[0]:'（區域待確認）'}else if(cty)region='中彰投以外';
+ let region='';if(cty&&dist)region=cty+dist;else if(cty)region=cty+'（鄉鎮待確認）';else{const m=a.match(/^(..[縣市])(.{1,3}?[區鎮鄉市])/);region=m?m[1]+m[2]:'（區域待確認）'}
  r.county=cty||r.county||'';r.district=dist;r.region=region;r.km=km==null?'':km;
  const v=num(r.vehicles),age=num(r.age);
  const est=v?Math.round(v*(age?Math.min(1,(2026.9-2012)/(2*age)):0.7)):null;
@@ -197,8 +197,11 @@ const navUrl=r=>'https://www.google.com/maps/dir/?api=1&destination='+encodeURIC
 
 let rows=[],col=null,sample=null,downloads=null,local=false,lastDel=null;
 $('#fStatus').innerHTML+=STATUS.map(s=>`<option>${s}</option>`).join('');
-const REGS=[...Object.values(REG).flat().map(x=>x[0]),'中彰投以外','（區域待確認）'];
-$('#fRegion').innerHTML+=REGS.map(s=>`<option>${esc(s)}</option>`).join('');
+const CO=['彰化縣','臺中市','南投縣'];
+const regKey=x=>{const i=CO.findIndex(c=>String(x||'').startsWith(c));return (i<0?9:i)+String(x||'')};
+function regOpts(){const el=$('#fRegion'),cur=el.value;const list=[...new Set(rows.map(r=>r.region).filter(Boolean))].sort((a,b)=>regKey(a).localeCompare(regKey(b),'zh-Hant'));
+ const html='<option value="">全部區域</option>'+CO.filter(c=>list.some(x=>x.startsWith(c))).map(c=>`<optgroup label="${c}">${list.filter(x=>x.startsWith(c)).map(x=>`<option value="${esc(x)}"${x===cur?' selected':''}>${esc(x.slice(3))}（${rows.filter(r=>r.region===x).length}）</option>`).join('')}</optgroup>`).join('')+list.filter(x=>!CO.some(c=>x.startsWith(c))).map(x=>`<option value="${esc(x)}"${x===cur?' selected':''}>${esc(x)}</option>`).join('');
+ if(el.dataset.h!==html){el.innerHTML=html;el.dataset.h=html}}
 
 function toast(m,undo){$('#tmsg').textContent=m;$('#tundo').hidden=!undo;$('#toast').style.display='flex';clearTimeout(toast.t);toast.t=setTimeout(()=>$('#toast').style.display='none',undo?7000:3500)}
 
@@ -324,7 +327,7 @@ function view(){
  const v=rows.filter(r=>{if(fr&&r.region!==fr)return false;if(fs&&(r.status||'未接觸')!==fs)return false;if(!words.length)return true;const h=hay(r);return words.every(w=>h.includes(w)||(digits(w).length>=3&&digits(w)===w.replace(/[-\s]/g,'')&&h.includes(digits(w))))});
  const k=r=>r.km===''||r.km==null?9999:+r.km;
  const nm=(a,b)=>String(a.company||'').localeCompare(String(b.company||''),'zh-Hant');
- if(so==='region'){const RO=REGS;v.sort((a,b)=>(RO.indexOf(a.region)+1||99)-(RO.indexOf(b.region)+1||99)||nm(a,b))}
+ if(so==='region'){v.sort((a,b)=>regKey(a.region).localeCompare(regKey(b.region),'zh-Hant')||k(a)-k(b))}
  else if(so==='name')v.sort(nm);
  else if(so==='km')v.sort((a,b)=>k(a)-k(b));
  else if(so==='veh')v.sort((a,b)=>(num(b.vehicles)||0)-(num(a.vehicles)||0));
@@ -359,7 +362,7 @@ function rowHtml(r,dups){
 </article>`;
 }
 function render(){
- const v=view(),dups=dupMap();
+ regOpts();const v=view(),dups=dupMap();
  $('#rows').innerHTML=v.map(r=>rowHtml(r,dups)).join('')||`<p class="empty">${rows.length?'沒有符合的客戶，換個篩選條件試試。':'名單載入中…'}</p>`;
  $('#count').textContent=v.length===rows.length?rows.length:v.length+' / '+rows.length;
  const veh=rows.reduce((s,r)=>s+(num(r.scrVeh)||0),0);
@@ -564,7 +567,7 @@ function seedMerge(){
 /* ---------- 啟動 ---------- */
 render();
 {
- local=true;rows=lsLoad();
+ local=true;rows=lsLoad().map(geo);
  if(+localStorage.getItem(LS+'-seed')!==SEED_VER){seedMerge();localStorage.setItem(LS+'-seed',SEED_VER);lsSave()}
  render();footNote();setSync();sync();
 }
